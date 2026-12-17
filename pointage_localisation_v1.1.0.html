@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- pointage_localisation | version 1.1.0 | 2026-12-17
+     Page discrète, sans salle : elle ne connaît que le compte Google et la position.
+     1) Un clic : connexion Google (email) + position GPS.
+     2) Envoi au Google Sheet (onglet Positions) via Code_Localisation_v1.1.0.gs.
+     3) Si l'envoi réussit, ouverture du Google Form, où l'enseignant choisit sa salle. -->
+<title>Pointage – Localisation</title>
+<script src="https://accounts.google.com/gsi/client" async defer onload="initClient()"></script>
+<style>
+  body { font-family: system-ui, Arial, sans-serif; margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #f1f3f4; }
+  .carte { background: #fff; border-radius: 16px; padding: 28px; max-width: 380px; width: 90%; box-shadow: 0 2px 10px rgba(0,0,0,.1); text-align: center; }
+  h1 { font-size: 20px; margin: 0 0 8px; color: #202124; }
+  p { color: #5f6368; font-size: 14px; line-height: 1.5; margin: 0; }
+  button { width: 100%; padding: 16px; font-size: 17px; border: 0; border-radius: 10px; background: #1a73e8; color: #fff; cursor: pointer; margin-top: 18px; }
+  button:disabled { background: #9aa0a6; cursor: default; }
+  #msg { margin-top: 16px; font-size: 14px; min-height: 20px; color: #5f6368; }
+  .ok { color: #188038; }
+  .err { color: #d93025; }
+</style>
+</head>
+<body>
+<div class="carte">
+  <h1>Pointage</h1>
+  <p>Un clic pour envoyer ta position. Le formulaire s'ouvrira ensuite.</p>
+  <button id="btn">Envoyer ma position</button>
+  <div id="msg"></div>
+</div>
+
+<script>
+// ===== CONFIGURATION (à remplir une seule fois) =====
+const CONFIG = {
+  CLIENT_ID: "VOTRE_CLIENT_ID.apps.googleusercontent.com",
+  SCRIPT_URL: "https://script.google.com/macros/s/VOTRE_ID_DE_DEPLOIEMENT/exec",
+  FORM_URL: "https://docs.google.com/forms/d/e/VOTRE_ID_FORMULAIRE/viewform"
+};
+
+const btn = document.getElementById("btn");
+const msg = document.getElementById("msg");
+let tokenClient = null;
+
+function afficher(texte, classe) {
+  msg.textContent = texte;
+  msg.className = classe || "";
+}
+
+function echec(texte) {
+  afficher(texte, "err");
+  btn.disabled = false;
+}
+
+// Appelé quand le script Google est chargé
+function initClient() {
+  tokenClient = google.accounts.oauth2.initTokenClient({
+    client_id: CONFIG.CLIENT_ID,
+    scope: "openid email",
+    callback: surConnexion,
+    error_callback: () => echec("Connexion Google annulée.")
+  });
+}
+
+// Un seul clic : la connexion Google s'ouvre directement depuis le bouton
+btn.addEventListener("click", () => {
+  if (!tokenClient) return echec("Page en cours de chargement, réessaie dans un instant.");
+  if (!navigator.geolocation) return echec("Localisation indisponible sur cet appareil.");
+  btn.disabled = true;
+  afficher("Connexion à ton compte Google…");
+  tokenClient.requestAccessToken();
+});
+
+function surConnexion(reponse) {
+  if (reponse.error) return echec("Connexion Google refusée.");
+  afficher("Recherche de ta position…");
+  navigator.geolocation.getCurrentPosition(
+    pos => envoyer(reponse.access_token, pos.coords),
+    () => echec("Localisation refusée. Autorise la localisation pour continuer."),
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+  );
+}
+
+async function envoyer(jeton, coords) {
+  afficher("Envoi de ta position…");
+  const contenu = JSON.stringify({
+    access_token: jeton,
+    lat: coords.latitude,
+    lon: coords.longitude,
+    precision: Math.round(coords.accuracy),
+    ts: new Date().toISOString()
+  });
+  try {
+    // text/plain évite une requête préalable (CORS) avec Apps Script
+    const r = await fetch(CONFIG.SCRIPT_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: contenu
+    });
+    const d = await r.json();
+    if (!d.ok) return echec(d.erreur || "Position non enregistrée.");
+    afficher("Position enregistrée. Ouverture du formulaire…", "ok");
+    setTimeout(() => { location.href = CONFIG.FORM_URL; }, 800);
+  } catch (e) {
+    echec("Échec de l'envoi. Vérifie ta connexion et réessaie.");
+  }
+}
+</script>
+</body>
+</html>
